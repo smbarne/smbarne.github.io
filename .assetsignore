@@ -9,3 +9,5 @@ CNAME
 wrangler.jsonc
 package.json
 package-lock.json
+worker/
+.gitignore
