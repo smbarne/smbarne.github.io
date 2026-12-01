@@ -1,0 +1,32 @@
+/* The shared list page, /l/<code>. Loaded after the site's /styles.css, whose
+   colour variables, header, .button and footer it reuses. */
+.share { padding-block:48px 72px; max-width:860px; }
+.share h1 { font-size:clamp(34px,5vw,56px); overflow-wrap:anywhere; margin:12px 0 10px; }
+.share h2 { font-size:20px; letter-spacing:-.01em; margin:0 0 14px; }
+.share-details { color:var(--muted); font-size:17px; margin:0 0 28px; }
+.share-section { border-top:1px solid var(--line); padding-top:24px; margin-top:28px; }
+.share-totals { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:12px; margin:0; }
+.share-totals div { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+.share-totals dt { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.12em; }
+.share-totals dd { margin:4px 0 0; font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+.share-note { color:var(--faint); font-size:13px; margin-top:12px; }
+.share-note a,.share-footer a { color:inherit; text-underline-offset:4px; }
+.share-actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:28px; }
+.share-store { display:inline-flex; align-items:center; min-height:44px; padding:10px 16px; border:1px solid var(--border-strong); border-radius:8px; color:var(--text); text-decoration:none; font-weight:600; }
+.share-store:hover { border-color:var(--gold-text); color:var(--gold-text); }
+.share-fallback { margin-top:28px; color:var(--muted); font-size:17px; }
+.share-units { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.share-units th,.share-units td { text-align:right; padding:10px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+.share-units th:first-child { text-align:left; padding-left:0; overflow-wrap:anywhere; }
+.share-units thead th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.1em; font-weight:600; }
+.share-units tbody th { font-weight:600; }
+.share-upgrades { display:block; color:var(--muted); font-weight:400; font-size:14px; margin-top:2px; }
+.share-cards { list-style:none; padding:0; margin:0 0 20px; }
+.share-cards li { display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); }
+.share-cards span { color:var(--muted); font-variant-numeric:tabular-nums; }
+.share-game { display:flex; flex-wrap:wrap; gap:12px 32px; margin:20px 0 0; }
+.share-game dt { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.12em; }
+.share-game dd { margin:4px 0 0; }
+.missing { color:var(--faint); font-style:italic; }
+.share-footer { margin-bottom:18px; color:var(--muted); font-size:13px; }
+@media (max-width:520px) { .share-units th,.share-units td { padding-inline:4px; font-size:14px; } .share-actions { flex-direction:column; align-items:stretch; } }
