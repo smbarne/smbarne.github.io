@@ -6,6 +6,7 @@
 import { configFrom, siteOrigin } from './config.mjs';
 import { createNamesSource } from './names.mjs';
 import { renderList, renderStatus } from './page.mjs';
+import { createRules } from './rules.mjs';
 import { getShare } from './share-api.mjs';
 import { appleAppSiteAssociation, assetLinks } from './well-known.mjs';
 
@@ -91,11 +92,14 @@ async function shareResponse(request, code, download, config, deps, ctx) {
     };
   }
   const loaded = await names;
-  // Without names the page is a fallback: never cache it.
-  const cacheable = loaded !== undefined && edge > 0;
+  // The list's army's rules come from the same release as the names.
+  const armyID = share.document?.list?.armyID;
+  const rules = loaded === undefined ? undefined : createRules(await deps.names(config).rules(armyID));
+  // Without names, or without rules, the page is a fallback: never cache it.
+  const cacheable = loaded !== undefined && rules !== undefined && edge > 0;
   return {
     edge: cacheable ? edge : 0,
-    response: respond(request, renderList({ code, document: share.document, expiresAt: share.expiresAt, names: loaded, config }), {
+    response: respond(request, renderList({ code, document: share.document, expiresAt: share.expiresAt, names: loaded, rules, config }), {
       cacheControl: cacheable ? 'public' : caching.never, headers: expires,
     }),
   };

@@ -1,32 +1,142 @@
 /* The shared list page, /l/<code>. Loaded after the site's /styles.css, whose
-   colour variables, header, .button and footer it reuses. */
-.share { padding-block:48px 72px; max-width:860px; }
-.share h1 { font-size:clamp(34px,5vw,56px); overflow-wrap:anywhere; margin:12px 0 10px; }
-.share h2 { font-size:20px; letter-spacing:-.01em; margin:0 0 14px; }
-.share-details { color:var(--muted); font-size:17px; margin:0 0 28px; }
-.share-section { border-top:1px solid var(--line); padding-top:24px; margin-top:28px; }
-.share-totals { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:12px; margin:0; }
-.share-totals div { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
-.share-totals dt { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.12em; }
-.share-totals dd { margin:4px 0 0; font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
-.share-note { color:var(--faint); font-size:13px; margin-top:12px; }
-.share-note a,.share-footer a { color:inherit; text-underline-offset:4px; }
-.share-actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:28px; }
-.share-store { display:inline-flex; align-items:center; min-height:44px; padding:10px 16px; border:1px solid var(--border-strong); border-radius:8px; color:var(--text); text-decoration:none; font-weight:600; }
-.share-store:hover { border-color:var(--gold-text); color:var(--gold-text); }
-.share-fallback { margin-top:28px; color:var(--muted); font-size:17px; }
-.share-units { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
-.share-units th,.share-units td { text-align:right; padding:10px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
-.share-units th:first-child { text-align:left; padding-left:0; overflow-wrap:anywhere; }
-.share-units thead th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.1em; font-weight:600; }
-.share-units tbody th { font-weight:600; }
-.share-upgrades { display:block; color:var(--muted); font-weight:400; font-size:14px; margin-top:2px; }
-.share-cards { list-style:none; padding:0; margin:0 0 20px; }
-.share-cards li { display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); }
-.share-cards span { color:var(--muted); font-variant-numeric:tabular-nums; }
-.share-game { display:flex; flex-wrap:wrap; gap:12px 32px; margin:20px 0 0; }
-.share-game dt { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.12em; }
-.share-game dd { margin:4px 0 0; }
+   colour variables, header, .button and footer it reuses. It follows the app's
+   list: rounded cards on the page background, dot-and-count section headers,
+   and chips tinted with the app's accent colours (ThemeAccent* in the Apple
+   app, light and dark). Sheets are native popovers, so there are no scripts. */
+.share {
+  --slate:#9aa6c8; --sky:#5fa8ff; --cyan:#5cd2ee; --teal:#4fd8c4; --green:#6bdb8f;
+  --gold-accent:#ffc94d; --orange:#ff8a5c; --magenta:#ff7ac0; --violet:#b994ff;
+  --card:var(--surface); --radius:20px;
+  padding-block:40px 72px; max-width:760px;
+}
+@media (prefers-color-scheme: light) {
+  .share {
+    --slate:#5a6680; --sky:#1f66c9; --cyan:#00748c; --teal:#00786a; --green:#1d7a40;
+    --gold-accent:#8a5a00; --orange:#b93c0a; --magenta:#b0246f; --violet:#7535e0;
+  }
+}
+.share h1 { font-size:clamp(32px,5vw,52px); overflow-wrap:anywhere; margin:10px 0 20px; }
+.share h2, .share h3, .share h4 { letter-spacing:-.01em; }
+.share-note { color:var(--faint); font-size:13px; margin:12px 4px 0; }
+.share-note a, .share-footer a { color:inherit; text-underline-offset:4px; }
 .missing { color:var(--faint); font-style:italic; }
+
+/* Accent per slot, phase, ability type and section. */
+.accent-cards { --accent:var(--green); }
+.slot-hero { --accent:var(--gold-accent); }
+.slot-core, .accent-other, .accent-any, .accent-passive, .accent-game { --accent:var(--slate); }
+.slot-elite, .accent-reaction { --accent:var(--magenta); }
+.slot-support, .accent-upgrade { --accent:var(--teal); }
+.slot-air, .accent-movement, .accent-active { --accent:var(--sky); }
+.accent-assault { --accent:var(--orange); }
+.accent-combat { --accent:var(--violet); }
+
+/* The faction banner, in the army's colour from game.json. */
+.banner { --army:#2f5bea; --on-army:#fff; display:flex; align-items:center; gap:14px; background:var(--army); color:var(--on-army); border-radius:28px; padding:14px 22px; }
+.army-zerg { --army:#7b3fe4; }
+.army-protoss { --army:#ffc94d; --on-army:#0b1433; }
+.banner-mark { flex:none; width:30px; height:34px; background:currentColor; clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%); opacity:.9; }
+.banner p { margin:0; }
+.banner-title { font-size:22px; font-weight:700; line-height:1.2; overflow-wrap:anywhere; }
+.banner-subtitle { font-size:13px; font-weight:700; letter-spacing:.14em; text-transform:uppercase; opacity:.9; margin-top:2px !important; }
+.banner .open { color:inherit; text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:5px; text-decoration-color:color-mix(in srgb, currentColor 45%, transparent); }
+
+/* Minerals, gas and supply tiles. */
+.tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:16px 0 0; }
+.tile { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:12px 14px; }
+.tile dt { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.1em; color:var(--accent); }
+.tile-minerals { --accent:var(--cyan); } .tile-gas { --accent:var(--green); } .tile-supply { --accent:var(--sky); }
+.tile dd { margin:4px 0 0; font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; display:flex; flex-wrap:wrap; align-items:baseline; column-gap:4px; }
+.tile .limit { color:var(--muted); font-weight:600; font-size:16px; white-space:nowrap; }
+.tile .bar { display:block; width:100%; height:4px; margin-top:8px; }
+.tile .track { fill:color-mix(in srgb, var(--accent) 22%, transparent); }
+.tile .fill { fill:var(--accent); }
+
+.share-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:24px; }
+.share-store { display:inline-flex; align-items:center; min-height:44px; padding:10px 16px; border:1px solid var(--border-strong); border-radius:999px; color:var(--text); text-decoration:none; font-weight:600; }
+.share-store:hover { border-color:var(--gold-text); color:var(--gold-text); }
+.share-actions .button { border-radius:999px; }
+.share-fallback { margin-top:28px; color:var(--muted); font-size:17px; }
+
+/* Sections: a coloured dot, the title and a count, like the app's list. */
+.group { margin-top:32px; }
+.group > h2, .phase > h3 { display:flex; align-items:center; gap:10px; margin:0 6px 10px; font-size:20px; font-weight:600; color:var(--accent); }
+.dot { width:10px; height:10px; border-radius:50%; background:var(--accent); flex:none; }
+.count { margin-left:auto; min-width:28px; padding:2px 9px; border-radius:999px; background:color-mix(in srgb, var(--accent) 18%, transparent); font-size:14px; font-weight:600; text-align:center; font-variant-numeric:tabular-nums; }
+.empty { color:var(--muted); margin-top:28px; }
+
+/* Items: a rounded card each. A card with rules opens its sheet anywhere it's tapped. */
+.item { position:relative; background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; display:grid; gap:10px; }
+.item + .item { margin-top:10px; }
+.item-head { display:flex; align-items:flex-start; gap:12px; }
+.item h3 { margin:0; font-size:19px; font-weight:650; line-height:1.3; overflow-wrap:anywhere; flex:1; }
+.open { all:unset; cursor:pointer; }
+.has-sheet .open::after { content:""; position:absolute; inset:0; border-radius:var(--radius); }
+.has-sheet:hover { border-color:var(--border-strong); }
+.open:focus-visible { outline:none; }
+.has-sheet:has(.open:focus-visible) { outline:2px solid var(--azure); outline-offset:2px; }
+.banner:has(.open:focus-visible) { outline:2px solid var(--text); outline-offset:3px; }
+.more { flex:none; order:3; width:9px; height:9px; margin-top:9px; border-top:2px solid var(--faint); border-right:2px solid var(--faint); transform:rotate(45deg); }
+.item h3.label, .sheet h3.label { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.1em; color:var(--muted); margin:0; flex:none; }
+
+/* Pills and chips. */
+.pill { flex:none; padding:4px 12px; border-radius:999px; font-weight:600; font-size:15px; white-space:nowrap; font-variant-numeric:tabular-nums; background:color-mix(in srgb, var(--accent) 18%, transparent); color:var(--accent); }
+.pill-minerals { --accent:var(--cyan); } .pill-gas { --accent:var(--green); } .pill-kind { --accent:var(--slate); text-transform:uppercase; letter-spacing:.08em; font-size:13px; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; }
+.chip { display:inline-flex; align-items:baseline; gap:5px; padding:4px 11px; border-radius:999px; font-size:14px; line-height:1.35; background:color-mix(in srgb, var(--slate) 14%, transparent); color:var(--text); }
+.chip abbr { text-decoration:none; color:var(--muted); letter-spacing:.04em; }
+.chip b { font-weight:650; font-variant-numeric:tabular-nums; }
+.chip-outline { background:none; box-shadow:inset 0 0 0 1px var(--border-strong); }
+.chip-unique { --accent:var(--gold-accent); background:color-mix(in srgb, var(--accent) 18%, transparent); color:var(--accent); font-weight:700; text-transform:uppercase; letter-spacing:.06em; font-size:13px; }
+.chip-upgrade { --accent:var(--teal); background:color-mix(in srgb, var(--accent) 24%, transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.chip-income { --accent:var(--violet); color:var(--accent); background:none; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.chip-slot { color:var(--accent); background:none; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.chip-gas { --accent:var(--green); color:var(--accent); background:color-mix(in srgb, var(--accent) 16%, transparent); }
+.chip-type { color:var(--accent); background:color-mix(in srgb, var(--accent) 16%, transparent); font-weight:700; text-transform:uppercase; letter-spacing:.06em; font-size:12px; }
+.chip-cost { background:none; box-shadow:inset 0 0 0 1px var(--border-strong); font-weight:600; font-size:13px; }
+.chip-keyword { color:var(--azure); background:none; box-shadow:inset 0 0 0 1px var(--border-strong); font-weight:600; letter-spacing:.02em; }
+
+/* Rules sheets: a bottom sheet on phones, a centred panel on wider screens. */
+.sheet { margin:auto auto 0; width:100%; max-width:640px; max-height:88vh; max-height:88dvh; overflow:auto; overscroll-behavior:contain; padding:0; border:1px solid var(--line); border-bottom:0; border-radius:24px 24px 0 0; background:var(--bg); color:var(--text); box-shadow:0 -12px 40px var(--shadow); }
+.sheet::backdrop { background:#0008; }
+@media (min-width:700px) { .sheet { margin:auto; max-height:85vh; border-bottom:1px solid var(--line); border-radius:24px; } }
+.sheet-head { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:12px; padding:16px 18px 12px 22px; background:color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); border-bottom:1px solid var(--line); }
+.sheet-head h2 { margin:0; font-size:22px; flex:1; overflow-wrap:anywhere; }
+.sheet-close { flex:none; width:40px; height:40px; border-radius:50%; border:1px solid var(--border-strong); background:var(--surface); color:var(--azure); font-size:26px; line-height:1; cursor:pointer; }
+.sheet-close:hover { border-color:var(--azure); }
+.sheet-body { padding:16px 16px 28px; display:grid; gap:18px; }
+.sheet-body > .chips { padding-inline:4px; }
+.sheet section { display:grid; gap:10px; }
+.sheet h3.label { margin-inline:6px; }
+.in-list { margin:-6px 4px 0; color:var(--muted); font-size:15px; }
+.panel { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:4px 18px; }
+.phase .panel { border-left:4px solid var(--accent); }
+.phase > h3 { font-size:18px; margin-bottom:0; }
+.rule { padding:14px 0; display:grid; gap:8px; }
+.rule + .rule { border-top:1px solid color-mix(in srgb, var(--accent, var(--line)) 30%, var(--line)); }
+.rule-head { display:flex; align-items:baseline; gap:10px; }
+.rule h4 { margin:0; font-size:17px; font-weight:650; flex:1; overflow-wrap:anywhere; }
+.badges { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
+.from { margin:-4px 0 0; color:var(--muted); font-size:13px; }
+.prose p { margin:0; font-size:15px; line-height:1.5; }
+.prose p + p { margin-top:6px; }
+.profile { display:flex; flex-wrap:wrap; gap:6px 22px; margin:0; }
+.profile dt { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); }
+.profile dd { margin:2px 0 0; font-weight:650; font-variant-numeric:tabular-nums; }
+.profile.stats { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:14px 18px; justify-content:space-between; }
+.profile.stats dd { font-size:20px; }
+
 .share-footer { margin-bottom:18px; color:var(--muted); font-size:13px; }
-@media (max-width:520px) { .share-units th,.share-units td { padding-inline:4px; font-size:14px; } .share-actions { flex-direction:column; align-items:stretch; } }
+@media (max-width:520px) {
+  .share { padding-block:28px 56px; }
+  .tiles { gap:8px; }
+  .tile { padding:10px 11px; }
+  .tile dd { font-size:19px; }
+  .tile .limit { font-size:13px; }
+  .share-actions { gap:8px; }
+  .share-actions .button { width:100%; justify-content:center; }
+  .share-store { min-height:40px; padding:8px 14px; font-size:15px; }
+  .item { padding:14px 15px; }
+  .banner { padding:12px 18px; }
+  .banner-title { font-size:19px; }
+}

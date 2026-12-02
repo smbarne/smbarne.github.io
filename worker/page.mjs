@@ -3,6 +3,7 @@
 // names data by catalog id; the snapshot's names are never read here.
 
 import { androidPackage, appScheme, discordURL, rulesSite, siteOrigin } from './config.mjs';
+import { slotOrder } from './rules.mjs';
 
 export const missingName = 'Not in current game data';
 const maximumGraphemes = 100;
@@ -48,42 +49,61 @@ function sum(values) {
   return values.reduce((total, value) => total + (value ?? 0), 0);
 }
 
+const ids = value => (Array.isArray(value) ? value : []).filter(id => typeof id === 'string' && id !== '');
+
 // What the page shows, from the document's ids and the snapshot's numbers.
-// With no names, unit, card and other names are left out.
-export function summarize(document, names) {
+// With no names, unit, card and other names are left out. rules (from
+// rules.mjs) adds each unit's and card's rules; without it the page has no
+// rules sheets. The snapshot's slot is used only when it's a known slot.
+export function summarize(document, names, rules) {
   const list = isObject(document.list) ? document.list : {};
   const roster = isObject(document.roster) ? document.roster : {};
   const snapshot = isObject(document.snapshot) ? document.snapshot : {};
   const name = id => (typeof id === 'string' && id !== '' ? (names?.get(id) ?? missingName) : undefined);
+  const armyID = typeof list.armyID === 'string' ? list.armyID : undefined;
 
   const units = (Array.isArray(roster.units) ? roster.units : []).filter(isObject).map(entry => {
     const unit = own(snapshot.units, entry.unitID);
     const composition = (Array.isArray(unit?.compositions) ? unit.compositions : [])
       .find(item => isObject(item) && item.id === entry.compositionID);
-    const upgradeIDs = (Array.isArray(entry.upgradeIDs) ? entry.upgradeIDs : []).filter(id => typeof id === 'string');
+    const upgradeIDs = ids(entry.upgradeIDs);
     const baseMinerals = amount(composition?.minerals);
     const upgradeMinerals = upgradeIDs.map(id => amount(own(own(own(unit?.upgrades, id), 'minerals'), entry.compositionID)));
+    const detail = rules?.unit(entry.unitID, upgradeIDs);
+    const snapshotSlot = slotOrder.includes(unit?.slot) ? unit.slot : undefined;
     return {
       name: name(entry.unitID) ?? missingName,
-      upgrades: upgradeIDs.map(name),
+      // Units built the same way share one rules sheet.
+      sheetKey: detail ? JSON.stringify([entry.unitID, entry.compositionID, [...upgradeIDs].sort()]) : undefined,
+      slot: detail ? detail.slot : snapshotSlot,
+      unique: detail ? detail.unique : unit?.unique === true,
+      upgrades: upgradeIDs.map((id, index) => ({ name: name(id), minerals: upgradeMinerals[index] })),
       models: amount(composition?.models),
       supply: amount(composition?.supply),
       minerals: baseMinerals === undefined && upgradeMinerals.every(value => value === undefined)
         ? undefined : sum([baseMinerals, ...upgradeMinerals]),
+      detail,
     };
   });
   const cards = (Array.isArray(roster.cards) ? roster.cards : []).filter(isObject).map(entry => ({
     name: name(entry.cardID) ?? missingName,
     gas: amount(own(own(snapshot.cards, entry.cardID), 'gas')),
+    detail: rules?.card(entry.cardID, armyID),
   }));
+  const missions = ids(roster.missions).length ? ids(roster.missions) : ids([roster.mission]);
+  const deployments = ids(roster.deployments).length ? ids(roster.deployments) : ids([roster.deployment]);
 
   return {
     listName: cleanListName(list.name),
     army: name(list.armyID),
+    armyID: armyID && /^[a-z0-9-]{1,40}$/.test(armyID) ? armyID : undefined,
     factionCard: name(list.factionCardID),
+    factionDetail: rules?.card(list.factionCardID, armyID),
     scale: name(list.scaleID),
-    mission: name(roster.mission),
-    deployment: name(roster.deployment),
+    limits: rules?.scaleLimits(list.scaleID) ?? {},
+    slotTitle: slot => rules?.slotTitle(slot) ?? slot.charAt(0).toUpperCase() + slot.slice(1),
+    missions: missions.map(name),
+    deployments: deployments.map(name),
     units,
     cards,
     totals: {
@@ -153,36 +173,206 @@ function storeLinks(code, config) {
     </div>`;
 }
 
-function unitsSection(summary) {
-  const rows = summary.units.map(unit => `
-          <tr><th scope="row">${nameHTML(unit.name)}${unit.upgrades.length
-            ? `<span class="share-upgrades">${unit.upgrades.map(nameHTML).join(', ')}</span>` : ''}</th><td>${shown(unit.models)}</td><td>${shown(unit.supply)}</td><td>${shown(unit.minerals)}</td></tr>`).join('');
-  const cards = summary.cards.map(card => `
-        <li>${nameHTML(card.name)}<span>${card.gas === undefined ? '–' : `${numbers.format(card.gas)} gas`}</span></li>`).join('');
-  const game = [['Mission', summary.mission], ['Deployment', summary.deployment]]
-    .filter(([, value]) => value !== undefined)
-    .map(([label, value]) => `<div><dt>${label}</dt><dd>${nameHTML(value)}</dd></div>`).join('');
+// Rules text: escaped, with the data's **bold** and one paragraph per line.
+export function prose(text) {
+  return String(text).split(/\n+/).map(line => line.trim()).filter(Boolean)
+    .map(line => `<p>${escapeHTML(line).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')}</p>`).join('');
+}
+
+const chip = (text, kind = '') => `<span class="chip${kind ? ` ${kind}` : ''}">${text}</span>`;
+const chips = items => (items.length ? `<div class="chips">${items.join('')}</div>` : '');
+const accentKey = value => (/^[a-z-]{1,20}$/.test(value ?? '') ? value : 'other');
+
+// A resource tile with its bar: "250 / 2,000" when the scale has a limit.
+function resourceTile(label, kind, value, limit) {
+  const fraction = limit ? Math.min(1, value / limit) : undefined;
+  const bar = fraction === undefined ? '' : `
+        <svg class="bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4" rx="2"/><rect class="fill" width="${(fraction * 100).toFixed(1)}" height="4" rx="2"/></svg>`;
   return `
-    <section class="share-section" aria-labelledby="units-title">
-      <h2 id="units-title">Units</h2>${summary.units.length ? `
-      <table class="share-units">
-        <thead><tr><th scope="col">Unit</th><th scope="col">Models</th><th scope="col">Supply</th><th scope="col">Minerals</th></tr></thead>
-        <tbody>${rows}
-        </tbody>
-      </table>` : `
-      <p>No units yet.</p>`}${summary.cards.length ? `
-      <h2>Tactical cards</h2>
-      <ul class="share-cards">${cards}
-      </ul>` : ''}${game ? `
-      <dl class="share-game">${game}</dl>` : ''}
-      <p class="share-note">Rules are on the <a href="${rulesSite}" rel="noopener">official rules site</a>.</p>
-    </section>`;
+      <div class="tile tile-${kind}"><dt>${label}</dt><dd>${numbers.format(value)}${limit ? `<span class="limit"> / ${numbers.format(limit)}</span>` : ''}</dd>${bar}</div>`;
+}
+
+// The title of an item: a button that opens its sheet when it has rules.
+function itemTitle(text, sheetID) {
+  return sheetID
+    ? `<h3><button class="open" type="button" popovertarget="${sheetID}">${text}</button></h3><span class="more" aria-hidden="true"></span>`
+    : `<h3>${text}</h3>`;
+}
+
+function unitItem(unit, sheetID) {
+  const facts = [
+    ...(unit.unique ? [chip('Unique', 'chip-unique')] : []),
+    ...(unit.models === undefined ? [] : [chip(plural(unit.models, 'model'), 'chip-outline')]),
+    ...(unit.supply === undefined ? [] : [chip(`Supply ${numbers.format(unit.supply)}`, 'chip-outline')]),
+  ];
+  const stats = (unit.detail?.stats ?? []).map(stat => chip(`<abbr title="${escapeHTML(stat.label)}">${escapeHTML(stat.abbreviation)}</abbr> <b>${escapeHTML(stat.value)}</b>`, 'chip-stat'));
+  const upgrades = unit.upgrades.map(upgrade => chip(`${nameHTML(upgrade.name ?? missingName)}${upgrade.minerals ? ` · +${numbers.format(upgrade.minerals)}` : ''}`, 'chip-upgrade'));
+  return `
+        <article class="item${sheetID ? ' has-sheet' : ''}">
+          <div class="item-head">${itemTitle(nameHTML(unit.name), sheetID)}${unit.minerals === undefined ? '' : `<span class="pill pill-minerals">${numbers.format(unit.minerals)} minerals</span>`}</div>
+          ${chips(facts)}${chips(stats)}${chips(upgrades)}
+        </article>`;
+}
+
+function cardItem(card, sheetID, kind) {
+  const detail = card.detail;
+  const gas = card.gas ?? detail?.gas;
+  const facts = [
+    ...(detail?.perRound ? [chip(escapeHTML(detail.perRound), 'chip-income')] : []),
+    ...(detail?.slots ?? []).map(slot => chip(escapeHTML(slot.text), `chip-slot slot-${accentKey(slot.slot)}`)),
+  ];
+  const badge = kind === 'Faction' ? '<span class="pill pill-kind">Faction</span>'
+    : gas === undefined ? '' : `<span class="pill pill-gas">${numbers.format(gas)} gas</span>`;
+  return `
+        <article class="item${sheetID ? ' has-sheet' : ''}">
+          <div class="item-head">${itemTitle(nameHTML(card.name), sheetID)}${badge}</div>
+          ${chips(facts)}
+        </article>`;
+}
+
+// accent: the class that sets the section's colour, such as slot-core.
+function group(id, title, accent, count, items) {
+  return `
+      <section class="group ${accent}" aria-labelledby="${id}">
+        <h2 id="${id}"><span class="dot" aria-hidden="true"></span>${escapeHTML(title)}<span class="count">${numbers.format(count)}</span></h2>${items}
+      </section>`;
+}
+
+function weaponHTML(weapon) {
+  const tags = [
+    ...(weapon.surge ? [chip(`Surge: ${escapeHTML(weapon.surge)}`, 'chip-outline')] : []),
+    ...weapon.keywords.map(keyword => chip(escapeHTML(keyword), 'chip-keyword')),
+  ];
+  return `
+            <div class="rule">
+              <div class="rule-head"><h4>${escapeHTML(weapon.name)}</h4>${weapon.upgrade ? chip('Upgrade', 'chip-type accent-upgrade') : ''}</div>${weapon.from ? `
+              <p class="from">From ${escapeHTML(weapon.from)}</p>` : ''}
+              <dl class="profile">${weapon.profile.map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')}</dl>
+              ${chips(tags)}${weapon.condition ? `
+              <p class="from">Only with ${escapeHTML(weapon.condition)}</p>` : ''}
+            </div>`;
+}
+
+function abilityHTML(ability) {
+  const badges = [
+    ...(ability.type ? [chip(escapeHTML(ability.type), `chip-type accent-${ability.typeKey}`)] : []),
+    ...(ability.cost ? [chip(escapeHTML(ability.cost), 'chip-cost')] : []),
+    ...(ability.upgrade ? [chip('Upgrade', 'chip-type accent-upgrade')] : []),
+  ];
+  return `
+            <div class="rule">
+              <div class="rule-head"><h4>${escapeHTML(ability.name)}</h4><span class="badges">${badges.join('')}</span></div>${ability.from ? `
+              <p class="from">From ${escapeHTML(ability.from)}</p>` : ''}${ability.text ? `
+              <div class="prose">${prose(ability.text)}</div>` : ''}
+            </div>`;
+}
+
+function phasesHTML(phases) {
+  return phases.map(phase => `
+          <section class="phase accent-${accentKey(phase.phase)}">
+            <h3><span class="dot" aria-hidden="true"></span>${escapeHTML(phase.title)}<span class="count">${numbers.format(phase.items.length)}</span></h3>
+            <div class="panel">${phase.items.map(item => (item.kind === 'weapon' ? weaponHTML(item) : abilityHTML(item))).join('')}
+            </div>
+          </section>`).join('');
+}
+
+function sheet(id, title, body) {
+  return `
+    <div class="sheet" id="${id}" popover role="dialog" aria-labelledby="${id}-title">
+      <div class="sheet-head"><h2 id="${id}-title">${title}</h2><button class="sheet-close" type="button" popovertarget="${id}" popovertargetaction="hide" aria-label="Close">×</button></div>
+      <div class="sheet-body">${body}
+      </div>
+    </div>`;
+}
+
+function unitSheet(unit, id) {
+  const detail = unit.detail;
+  const header = chips([
+    ...(detail.role ? [chip(escapeHTML(detail.role), `chip-type slot-${accentKey(detail.slot)}`)] : []),
+    ...(detail.unique ? [chip('Unique', 'chip-unique')] : []),
+    ...detail.tags.map(tag => chip(escapeHTML(tag), 'chip-outline')),
+  ]);
+  const stats = detail.stats.length ? `
+        <section><h3 class="label">Characteristics</h3><dl class="profile stats">${detail.stats.map(stat => `<div><dt>${escapeHTML(stat.label)}</dt><dd>${escapeHTML(stat.value)}</dd></div>`).join('')}</dl></section>` : '';
+  const inList = [
+    ...(unit.models === undefined ? [] : [plural(unit.models, 'model')]),
+    ...(unit.supply === undefined ? [] : [`Supply ${numbers.format(unit.supply)}`]),
+    ...(unit.minerals === undefined ? [] : [`${numbers.format(unit.minerals)} minerals`]),
+  ];
+  const upgrades = detail.upgrades.length ? `
+        <section><h3 class="label">Upgrades in this list</h3><div class="panel">${detail.upgrades.map(upgrade => `
+          <div class="rule"><h4>${escapeHTML(upgrade.name)}</h4>${upgrade.notes.map(note => `<p class="from">${escapeHTML(note)}</p>`).join('')}</div>`).join('')}
+        </div></section>` : '';
+  const keywords = detail.keywords.length ? `
+        <section><h3 class="label">Weapon keywords</h3><div class="panel">${detail.keywords.map(keyword => `
+          <div class="rule"><h4>${escapeHTML(keyword.name)}</h4><div class="prose">${prose(keyword.definition)}</div></div>`).join('')}
+        </div></section>` : '';
+  return sheet(id, nameHTML(unit.name), `
+        ${header}${inList.length ? `<p class="in-list">In this list: ${inList.join(' · ')}</p>` : ''}${stats}${phasesHTML(detail.phases)}${upgrades}${keywords}`);
+}
+
+function cardSheet(card, id) {
+  const detail = card.detail;
+  const gas = card.gas ?? detail.gas;
+  const header = chips([
+    chip(escapeHTML(detail.kind), 'chip-type accent-any'),
+    ...(detail.unique ? [chip('Unique', 'chip-unique')] : []),
+    ...(gas === undefined ? [] : [chip(`${numbers.format(gas)} gas`, 'chip-gas')]),
+    ...(detail.perRound ? [chip(escapeHTML(detail.perRound), 'chip-income')] : []),
+    ...detail.slots.map(slot => chip(escapeHTML(slot.text), `chip-slot slot-${accentKey(slot.slot)}`)),
+  ]);
+  const summons = detail.summons.length ? `
+        <p class="in-list">Summons ${detail.summons.map(escapeHTML).join(', ')}</p>` : '';
+  return sheet(id, nameHTML(card.name), `
+        ${header}${summons}${phasesHTML(detail.phases)}`);
+}
+
+function listSections(summary) {
+  const cardItems = [
+    ...(summary.factionCard ? [cardItem({ name: summary.factionCard, detail: summary.factionDetail }, summary.factionDetail ? 'card-faction' : undefined, 'Faction')] : []),
+    ...summary.cards.map((card, index) => cardItem(card, card.detail ? `card-${index + 1}` : undefined, 'Tactical')),
+  ];
+  // One sheet per way a unit is built, numbered in list order.
+  const unitSheets = new Map();
+  for (const unit of summary.units) {
+    if (unit.sheetKey && !unitSheets.has(unit.sheetKey)) unitSheets.set(unit.sheetKey, { id: `unit-${unitSheets.size + 1}`, unit });
+  }
+  const sheetFor = unit => unitSheets.get(unit.sheetKey)?.id;
+  const sections = [];
+  if (cardItems.length) sections.push(group('group-cards', 'Cards', 'accent-cards', cardItems.length, cardItems.join('')));
+  const slots = [...slotOrder, undefined];
+  for (const slot of slots) {
+    const entries = summary.units.map(unit => ({ unit })).filter(({ unit }) => (slot ? unit.slot === slot : !slotOrder.includes(unit.slot)));
+    if (!entries.length) continue;
+    const title = slot ? summary.slotTitle(slot) : 'Other units';
+    sections.push(group(`group-${slot ?? 'other'}`, title, slot ? `slot-${slot}` : 'accent-other', entries.length,
+      entries.map(({ unit }) => unitItem(unit, sheetFor(unit))).join('')));
+  }
+  if (!summary.units.length) sections.push(`
+      <p class="empty">No units yet.</p>`);
+  const game = [['Missions', summary.missions], ['Deployments', summary.deployments]].filter(([, values]) => values.length);
+  if (game.length) {
+    sections.push(group('group-game', 'Game', 'accent-game', sum(game.map(([, values]) => values.length)), `
+        <article class="item">${game.map(([label, values]) => `
+          <h3 class="label">${label}</h3>${chips(values.map(value => chip(nameHTML(value), 'chip-outline')))}`).join('')}
+        </article>`));
+  }
+  const sheets = [
+    ...(summary.factionDetail ? [cardSheet({ name: summary.factionCard, detail: summary.factionDetail }, 'card-faction')] : []),
+    ...summary.cards.map((card, index) => (card.detail ? cardSheet(card, `card-${index + 1}`) : '')),
+    ...[...unitSheets.values()].map(({ id, unit }) => unitSheet(unit, id)),
+  ].join('');
+  const hint = sheets ? `
+    <p class="share-note">Tap a unit or card to see its rules.</p>` : '';
+  return `${hint}${sections.join('')}
+    <p class="share-note">Rules from Lodestar’s game data. The <a href="${rulesSite}" rel="noopener">official rules site</a> has the full rules.</p>${sheets}`;
 }
 
 // The page for a share that was found. names is a Map, or undefined for the
-// fallback that shows only the list name, totals and buttons.
-export function renderList({ code, document, expiresAt, names, config }) {
-  const summary = summarize(document, names);
+// fallback that shows only the list name, totals and buttons. rules (from
+// rules.mjs) is optional and adds the rules sheets.
+export function renderList({ code, document, expiresAt, names, rules, config }) {
+  const summary = summarize(document, names, names ? rules : undefined);
   const listName = summary.listName ?? 'Untitled list';
   const url = `${siteOrigin}/l/${code}`;
   const title = [listName, summary.army, summary.scale].filter(part => part && part !== missingName).join(' · ');
@@ -198,22 +388,24 @@ export function renderList({ code, document, expiresAt, names, config }) {
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="${escapeHTML(title)}">
   <meta name="twitter:description" content="${escapeHTML(description)}">`;
-  const details = [summary.army, summary.factionCard, summary.scale].filter(Boolean);
-  const totals = [['Supply', summary.totals.supply], ['Minerals', summary.totals.minerals], ['Gas', summary.totals.gas],
-    ['Units', summary.totals.units], ['Models', summary.totals.models]]
-    .map(([label, value]) => `<div><dt>${label}</dt><dd>${numbers.format(value)}</dd></div>`).join('');
+  const subtitle = [summary.army, summary.scale].filter(Boolean);
+  const faction = names && (summary.factionCard || subtitle.length) ? `
+    <div class="banner army-${summary.armyID ?? 'other'}">
+      <span class="banner-mark" aria-hidden="true"></span>
+      <div><p class="banner-title">${summary.factionCard ? (summary.factionDetail
+        ? `<button class="open" type="button" popovertarget="card-faction">${nameHTML(summary.factionCard)}</button>`
+        : nameHTML(summary.factionCard)) : ''}</p>${subtitle.length ? `<p class="banner-subtitle">${subtitle.map(nameHTML).join(' · ')}</p>` : ''}</div>
+    </div>` : '';
+  const totals = `
+    <dl class="tiles">${resourceTile('Minerals', 'minerals', summary.totals.minerals, summary.limits.minerals)}${resourceTile('Gas', 'gas', summary.totals.gas, summary.limits.gas)}${resourceTile('Supply', 'supply', summary.totals.supply)}
+    </dl>
+    <p class="share-note">${plural(summary.totals.units, 'unit')} · ${plural(summary.totals.models, 'model')}. Costs are from the list when it was shared and may differ after a balance update.</p>`;
   const expiry = expiryText(expiresAt);
   const report = `mailto:${config.reportEmail}?subject=${encodeURIComponent(`Report shared list ${code}`)}&body=${encodeURIComponent(`Shared list: ${url}\n\nWhat's wrong with it:\n`)}`;
   return `${head({ title: `${listName} · Lodestar`, description, meta })}
   <main id="main" class="wrap share">
     <p class="eyebrow">Shared army list</p>
-    <h1>${escapeHTML(listName)}</h1>${names && details.length ? `
-    <p class="share-details">${details.map(nameHTML).join(' · ')}</p>` : ''}
-    <section class="share-section" aria-labelledby="totals-title">
-      <h2 id="totals-title">Costs as shared</h2>
-      <dl class="share-totals">${totals}</dl>
-      <p class="share-note">From the list when it was shared. Costs may differ after a balance update.</p>
-    </section>${storeLinks(code, config)}${names ? unitsSection(summary) : `
+    <h1>${escapeHTML(listName)}</h1>${faction}${totals}${storeLinks(code, config)}${names ? listSections(summary) : `
     <p class="share-fallback">Open in Lodestar to see the units.</p>`}
   </main>${footer(`
     <p class="share-footer">${expiry ? `${escapeHTML(expiry)} · ` : ''}<a href="${escapeHTML(report)}">Report this list</a></p>`)}`;
