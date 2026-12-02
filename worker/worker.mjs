@@ -63,7 +63,7 @@ function secondsUntil(expiresAt, now) {
 
 // The response, and how long the edge may keep it (0: not at all). Its
 // Cache-Control is set for the browser by forBrowser().
-async function shareResponse(request, code, download, config, deps, ctx) {
+async function shareResponse(request, code, download, android, config, deps, ctx) {
   // Names load alongside the share, so the waits overlap rather than add up.
   const names = download ? undefined : deps.names(config).load();
   if (names && ctx?.waitUntil) ctx.waitUntil(names);
@@ -99,16 +99,19 @@ async function shareResponse(request, code, download, config, deps, ctx) {
   const cacheable = loaded !== undefined && rules !== undefined && edge > 0;
   return {
     edge: cacheable ? edge : 0,
-    response: respond(request, renderList({ code, document: share.document, expiresAt: share.expiresAt, names: loaded, rules, config }), {
+    response: respond(request, renderList({ code, document: share.document, expiresAt: share.expiresAt, names: loaded, rules, config, android }), {
       cacheControl: cacheable ? 'public' : caching.never, headers: expires,
     }),
   };
 }
 
+const androidPattern = /\bAndroid\b/;
+
 // The browser's copy of a fresh or cached response: at most 60 seconds, never
 // past the link's expiry, and without the edge-only header.
-function forBrowser(request, response, now) {
+function forBrowser(request, response, now, vary) {
   const headers = new Headers(response.headers);
+  if (vary) headers.set('Vary', vary);
   const expires = Number(headers.get(expiresHeader));
   headers.delete(expiresHeader);
   if (headers.get('Cache-Control') !== caching.never) {
@@ -156,11 +159,17 @@ export function createWorker(deps = {}) {
 
       const cache = cacheFor();
       const now = deps.now ?? Date.now;
-      // One entry per path, so query strings can't bypass the cache.
-      const key = new Request(`${url.origin}${path}`, { method: 'GET' });
+      const download = match[2] === '.lode';
+      // The page differs on Android, which gets the button that opens the
+      // app. The edge cache keeps one copy for Android and one for the rest;
+      // browsers are told the page varies by User-Agent.
+      const android = !download && androidPattern.test(request.headers.get('User-Agent') ?? '');
+      const vary = download ? undefined : 'User-Agent';
+      // One entry per path and device, so query strings can't bypass the cache.
+      const key = new Request(`${url.origin}${path}${android ? '?device=android' : ''}`, { method: 'GET' });
       const cached = cache ? await cache.match(key).catch(() => undefined) : undefined;
-      if (cached) return forBrowser(request, cached, now());
-      const { edge, response } = await shareResponse(key, match[1], match[2] === '.lode', config, { fetch: fetchImpl, names, now }, ctx);
+      if (cached) return forBrowser(request, cached, now(), vary);
+      const { edge, response } = await shareResponse(key, match[1], download, android, config, { fetch: fetchImpl, names, now }, ctx);
       if (cache && edge > 0) {
         const stored = new Response(response.clone().body, { status: response.status, headers: response.headers });
         stored.headers.set('Cache-Control', `public, max-age=${edge}`);
@@ -168,7 +177,7 @@ export function createWorker(deps = {}) {
         const put = cache.put(key, stored).catch(() => {});
         if (ctx?.waitUntil) ctx.waitUntil(put); else await put;
       }
-      return forBrowser(request, response, now());
+      return forBrowser(request, response, now(), vary);
     },
   };
 }

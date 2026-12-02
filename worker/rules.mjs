@@ -1,5 +1,5 @@
 // Unit and card rules for the share page, from the hosted game data
-// (game.json, text/en.json and the list's armies/<army>.json). Every value is
+// (game.json, text/en.json, rules/en.json and the list's armies/<army>.json). Every value is
 // read defensively: a field the page doesn't recognise is left out, never
 // guessed. Nothing here comes from the shared document except ids.
 
@@ -26,11 +26,41 @@ const targets = { ground: 'Ground', flying: 'Flying', all: 'All' };
 const abilityTypes = { passive: 'Passive', active: 'Active', reaction: 'Reaction' };
 export const slotOrder = ['hero', 'core', 'elite', 'support', 'air'];
 
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const strings = value => list(value).filter(item => typeof item === 'string');
+
+// A block of rules text as the page shows it, or undefined for a block it
+// doesn't know.
+function ruleBlock(block) {
+  if (!isObject(block)) return undefined;
+  switch (block.type) {
+    case 'paragraph':
+    case 'callout':
+      return typeof block.text === 'string' && block.text !== '' ? { type: block.type, text: block.text } : undefined;
+    case 'bullets':
+    case 'numbered': {
+      const items = strings(block.items);
+      return items.length ? { type: block.type, items } : undefined;
+    }
+    case 'table': {
+      const rows = list(block.rows).map(row => {
+        if (typeof row?.group === 'string') return { group: row.group };
+        const cells = strings(row?.cells);
+        return cells.length ? { cells } : undefined;
+      }).filter(Boolean);
+      return rows.length ? { type: 'table', rows } : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
 // rules: { game, text, army } from the names source. Returns undefined when
 // the files don't have the shape the page needs.
 export function createRules(rules) {
   if (!isObject(rules?.game) || !(rules.text instanceof Map)) return undefined;
   const { game, text } = rules;
+  const core = isObject(rules.core) ? rules.core : undefined;
   const army = isObject(rules.army) ? rules.army : undefined;
   const byID = items => new Map(list(items).filter(item => isObject(item) && typeof item.id === 'string').map(item => [item.id, item]));
   const units = byID(army?.units);
@@ -44,6 +74,32 @@ export function createRules(rules) {
     const key = leadingWords(text.get(`${id}/name`)).filter(word => word.length > 1).join(' ');
     if (key) keywordIndex.set(key, id);
   }
+
+  // The core rules by id, each with the Part it's in.
+  const ruleNodes = new Map();
+  const addRule = (node, part) => {
+    if (!isObject(node) || typeof node.id !== 'string' || ruleNodes.has(node.id)) return;
+    ruleNodes.set(node.id, { node, part });
+    for (const child of [...list(node.rules), ...list(node.children)]) addRule(child, part);
+  };
+  for (const section of list(core?.sections)) addRule(section, section);
+
+  // The glossary keywords by their name in capitals, as rules text writes them.
+  const glossary = new Map();
+  for (const keyword of list(game.keywords)) {
+    const keywordName = text.get(`${keyword?.id}/name`);
+    if (typeof keyword?.id === 'string' && keywordName) glossary.set(keywordName, keyword.id);
+  }
+  const glossaryIDs = new Set(glossary.values());
+  // Longest names first, so LONG RANGE wins over a shorter keyword inside it.
+  // A keyword may carry its parameter, as in HEAL (2) or PIERCE (Armoured),
+  // but a parenthesised rule reference isn't a parameter. Lower-case mentions
+  // ("heal") stay plain, so everyday words aren't linked.
+  const glossaryNames = [...glossary.keys()].sort((a, b) => b.length - a.length || a.localeCompare(b));
+  const keywordPattern = glossaryNames.length
+    ? new RegExp(`(?<![\\p{L}\\p{N}])(${glossaryNames.map(escapeRegExp).join('|')})(?![\\p{L}\\p{N}])(?:\\s?\\((?![^)]*(?:Part|§))[^()\\n]{1,20}\\))?`, 'gu')
+    : undefined;
+  const referencePattern = /(?:\bPart\s+|§\s?)(\d+(?:\.\d+)+)/gu;
 
   const name = id => text.get(`${id}/name`);
   const label = (namespace, key) => text.get(`${namespace}.${key}/name`) ?? capitalized(key);
@@ -108,6 +164,47 @@ export function createRules(rules) {
       const scale = list(game.scales).find(item => item?.id === scaleID);
       const limit = value => (Number.isInteger(value) && value > 0 ? value : undefined);
       return { minerals: limit(scale?.minerals), gas: limit(scale?.gas) };
+    },
+
+    // Links in rules text, as the app adds them: rule references such as
+    // (Part 8.5.3) and §7.1.1, then glossary keywords in capitals that don't
+    // overlap them, in text order: [{ start, end, kind, id }]. excluding is
+    // the rule or keyword on show, so a definition never links to itself.
+    links(plain, excluding) {
+      const found = [];
+      for (const match of plain.matchAll(referencePattern)) {
+        const id = `rules.${match[1]}`;
+        if (ruleNodes.has(id) && id !== excluding) found.push({ start: match.index, end: match.index + match[0].length, kind: 'rule', id });
+      }
+      for (const match of keywordPattern ? plain.matchAll(keywordPattern) : []) {
+        const id = glossary.get(match[1]);
+        const start = match.index;
+        const end = start + match[0].length;
+        if (id && id !== excluding && !found.some(link => link.start < end && start < link.end)) found.push({ start, end, kind: 'keyword', id });
+      }
+      return found.sort((a, b) => a.start - b.start);
+    },
+
+    // A glossary keyword: { id, name, text }.
+    keyword(id) {
+      const keywordName = glossaryIDs.has(id) ? text.get(`${id}/name`) : undefined;
+      return keywordName ? { id, name: keywordName, text: words(text.get(`${id}/text`)) } : undefined;
+    },
+
+    // A core rule with its children: { id, number, title, part, blocks, children }.
+    rule(id) {
+      const entry = typeof id === 'string' ? ruleNodes.get(id) : undefined;
+      if (!entry) return undefined;
+      const view = (node, depth) => ({
+        id: node.id,
+        number: typeof node.number === 'string' ? node.number : undefined,
+        title: words(node.title),
+        blocks: [...list(node.intro), ...list(node.body)].map(ruleBlock).filter(Boolean),
+        children: depth < 4 ? [...list(node.rules), ...list(node.children)].filter(child => isObject(child) && typeof child.id === 'string').map(child => view(child, depth + 1)) : [],
+      });
+      const part = entry.part !== entry.node && typeof entry.part.title === 'string'
+        ? (typeof entry.part.number === 'string' ? `Part ${entry.part.number} · ${entry.part.title}` : entry.part.title) : undefined;
+      return { ...view(entry.node, 0), part };
     },
 
     // The unit as it's built in the list: base weapons and abilities, plus

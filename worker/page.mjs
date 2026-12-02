@@ -101,6 +101,8 @@ export function summarize(document, names, rules) {
     factionDetail: rules?.card(list.factionCardID, armyID),
     scale: name(list.scaleID),
     limits: rules?.scaleLimits(list.scaleID) ?? {},
+    // For the term links in rules text.
+    rules,
     slotTitle: slot => rules?.slotTitle(slot) ?? slot.charAt(0).toUpperCase() + slot.slice(1),
     missions: missions.map(name),
     deployments: deployments.map(name),
@@ -158,7 +160,9 @@ function footer(extra = '') {
 `;
 }
 
-function storeLinks(code, config) {
+// The intent link only works in Android browsers, so other devices don't
+// get it.
+function storeLinks(code, config, android) {
   const fallback = encodeURIComponent(config.playStoreURL);
   const intent = `intent://share/${code}#Intent;scheme=${appScheme};package=${androidPackage};S.browser_fallback_url=${fallback};end`;
   const apple = config.appStoreID
@@ -166,17 +170,149 @@ function storeLinks(code, config) {
     : `<a class="share-store" href="/#testing">Get Lodestar for iPhone, iPad and Mac</a>`;
   return `
     <div class="share-actions">
-      <a class="button" href="${escapeHTML(intent)}">Open in Lodestar on Android</a>
+      ${android ? `<a class="button" href="${escapeHTML(intent)}">Open in Lodestar on Android</a>` : ''}
       ${apple}
       <a class="share-store" href="${escapeHTML(config.playStoreURL)}">Get it on Google Play</a>
       <a class="share-store" href="/l/${code}.lode" download="lodestar-${code}.lode">Download .lode</a>
     </div>`;
 }
 
-// Rules text: escaped, with the data's **bold** and one paragraph per line.
-export function prose(text) {
+// The data's inline **bold**, *italic* and ***both*** as runs of text:
+// [{ text, bold, italic }]. Markers left open at the end of the line are
+// text: single asterisks first, then all of them.
+function inlineRuns(line) {
+  const parts = line.split(/(\*{1,3})/);
+  const parse = literal => {
+    let bold = false;
+    let italic = false;
+    const runs = [];
+    for (const part of parts) {
+      if (/^\*{1,3}$/.test(part) && !literal.has(part.length)) {
+        if (part.length !== 1) bold = !bold;
+        if (part.length !== 2) italic = !italic;
+      } else if (part) {
+        const last = runs.at(-1);
+        if (last && last.bold === bold && last.italic === italic) last.text += part;
+        else runs.push({ text: part, bold, italic });
+      }
+    }
+    return bold || italic ? undefined : runs;
+  };
+  return parse(new Set()) ?? parse(new Set([1])) ?? parse(new Set([1, 2, 3]));
+}
+
+// One line of rules text as HTML. link (optional) gives the line's term
+// links as [{ start, end, sheetID }] in its plain text; each becomes a
+// button that opens that term's sheet.
+function inlineHTML(line, link) {
+  const runs = inlineRuns(line);
+  const plain = runs.map(run => run.text).join('');
+  const links = link ? link(plain) : [];
+  const cuts = new Set([0, plain.length]);
+  let position = 0;
+  for (const run of runs) {
+    run.start = position;
+    position += run.text.length;
+    cuts.add(run.start);
+  }
+  for (const { start, end } of links) cuts.add(start).add(end);
+  const points = [...cuts].sort((a, b) => a - b);
+  let html = '';
+  for (let index = 0; index + 1 < points.length; index += 1) {
+    const [start, end] = [points[index], points[index + 1]];
+    const opening = links.find(item => item.start === start);
+    if (opening) html += `<button class="term" type="button" popovertarget="${opening.sheetID}">`;
+    const run = runs.findLast(item => item.start <= start);
+    let piece = escapeHTML(plain.slice(start, end));
+    if (run.italic) piece = `<em>${piece}</em>`;
+    if (run.bold) piece = `<strong>${piece}</strong>`;
+    html += piece;
+    if (links.some(item => item.end === end)) html += '</button>';
+  }
+  return html;
+}
+
+// Rules text: escaped, with the data's bold and italics, one paragraph per
+// line, and term links when link is given (see inlineHTML).
+export function prose(text, link) {
   return String(text).split(/\n+/).map(line => line.trim()).filter(Boolean)
-    .map(line => `<p>${escapeHTML(line).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')}</p>`).join('');
+    .map(line => `<p>${inlineHTML(line, link)}</p>`).join('');
+}
+
+// The sheets for glossary keywords and core rules that rules text links to.
+// Each term gets one sheet, made the first time something links to it, and
+// sheets can link on to more terms, up to termLimit sheets.
+const termLimit = 200;
+function createTerms(rules) {
+  const sheetIDs = new Map();
+  const queue = [];
+  function sheetFor(kind, id) {
+    const key = `${kind} ${id}`;
+    if (sheetIDs.has(key)) return sheetIDs.get(key);
+    if (sheetIDs.size >= termLimit) return undefined;
+    const term = kind === 'rule' ? rules.rule(id) : rules.keyword(id);
+    if (!term) return undefined;
+    const sheetID = `term-${sheetIDs.size + 1}`;
+    sheetIDs.set(key, sheetID);
+    queue.push({ kind, term, sheetID });
+    return sheetID;
+  }
+  return {
+    // A link function for prose(), for text belonging to excluding (a
+    // keyword or rule id) or to nothing.
+    link: excluding => plain => rules.links(plain, excluding)
+      .map(item => ({ ...item, sheetID: sheetFor(item.kind, item.id) }))
+      .filter(item => item.sheetID),
+    // Every term sheet linked to so far, including those its sheets link to.
+    sheets() {
+      const html = [];
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        html.push(next.kind === 'rule' ? ruleSheet(next.term, next.sheetID, this) : keywordSheet(next.term, next.sheetID, this));
+      }
+      return html.join('');
+    },
+  };
+}
+
+const numberedTitle = rule => escapeHTML(rule.number ? `${rule.number} ${rule.title}` : rule.title);
+
+function ruleBlocksHTML(blocks, link) {
+  return blocks.map(block => {
+    switch (block.type) {
+      case 'paragraph':
+        return prose(block.text, link);
+      case 'callout':
+        return `<div class="callout">${prose(block.text, link)}</div>`;
+      case 'bullets':
+      case 'numbered': {
+        const tag = block.type === 'bullets' ? 'ul' : 'ol';
+        return `<${tag}>${block.items.map(item => `<li>${inlineHTML(item, link)}</li>`).join('')}</${tag}>`;
+      }
+      case 'table': {
+        const columns = Math.max(1, ...block.rows.map(row => row.cells?.length ?? 0));
+        return `<div class="table"><table>${block.rows.map(row => (row.group !== undefined
+          ? `<tr><th colspan="${columns}">${inlineHTML(row.group, link)}</th></tr>`
+          : `<tr>${row.cells.map(cell => `<td>${inlineHTML(cell, link)}</td>`).join('')}</tr>`)).join('')}</table></div>`;
+      }
+      default:
+        return '';
+    }
+  }).join('');
+}
+
+function ruleSheet(rule, id, terms) {
+  const link = terms.link(rule.id);
+  const children = (nodes, level) => nodes.map(child => `
+        <section class="rule-part level-${level}"><h${Math.min(level + 2, 5)}>${numberedTitle(child)}</h${Math.min(level + 2, 5)}><div class="prose">${ruleBlocksHTML(child.blocks, link)}</div>${children(child.children, level + 1)}</section>`).join('');
+  return sheet(id, numberedTitle(rule), `${rule.part ? `
+        <p class="sheet-eyebrow">${escapeHTML(rule.part)}</p>` : ''}${rule.blocks.length ? `
+        <div class="prose">${ruleBlocksHTML(rule.blocks, link)}</div>` : ''}${children(rule.children, 1)}`);
+}
+
+function keywordSheet(keyword, id, terms) {
+  return sheet(id, escapeHTML(keyword.name), `
+        <p class="sheet-eyebrow">Glossary</p>
+        <div class="prose">${prose(keyword.text, terms.link(keyword.id))}</div>`);
 }
 
 const chip = (text, kind = '') => `<span class="chip${kind ? ` ${kind}` : ''}">${text}</span>`;
@@ -238,10 +374,19 @@ function group(id, title, accent, count, items) {
       </section>`;
 }
 
-function weaponHTML(weapon) {
+// A weapon keyword chip, which opens the keyword's sheet when it's in the
+// glossary.
+function keywordChip(keyword, terms) {
+  const target = terms?.link()(keyword).find(item => item.kind === 'keyword' && item.start === 0)?.sheetID;
+  return target
+    ? `<button class="chip chip-keyword" type="button" popovertarget="${target}">${escapeHTML(keyword)}</button>`
+    : chip(escapeHTML(keyword), 'chip-keyword');
+}
+
+function weaponHTML(weapon, terms) {
   const tags = [
     ...(weapon.surge ? [chip(`Surge: ${escapeHTML(weapon.surge)}`, 'chip-outline')] : []),
-    ...weapon.keywords.map(keyword => chip(escapeHTML(keyword), 'chip-keyword')),
+    ...weapon.keywords.map(keyword => keywordChip(keyword, terms)),
   ];
   return `
             <div class="rule">
@@ -249,11 +394,11 @@ function weaponHTML(weapon) {
               <p class="from">From ${escapeHTML(weapon.from)}</p>` : ''}
               <dl class="profile">${weapon.profile.map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')}</dl>
               ${chips(tags)}${weapon.condition ? `
-              <p class="from">Only with ${escapeHTML(weapon.condition)}</p>` : ''}
+              <p class="from">Only with ${inlineHTML(weapon.condition, terms?.link())}</p>` : ''}
             </div>`;
 }
 
-function abilityHTML(ability) {
+function abilityHTML(ability, terms) {
   const badges = [
     ...(ability.type ? [chip(escapeHTML(ability.type), `chip-type accent-${ability.typeKey}`)] : []),
     ...(ability.cost ? [chip(escapeHTML(ability.cost), 'chip-cost')] : []),
@@ -263,15 +408,15 @@ function abilityHTML(ability) {
             <div class="rule">
               <div class="rule-head"><h4>${escapeHTML(ability.name)}</h4><span class="badges">${badges.join('')}</span></div>${ability.from ? `
               <p class="from">From ${escapeHTML(ability.from)}</p>` : ''}${ability.text ? `
-              <div class="prose">${prose(ability.text)}</div>` : ''}
+              <div class="prose">${prose(ability.text, terms?.link())}</div>` : ''}
             </div>`;
 }
 
-function phasesHTML(phases) {
+function phasesHTML(phases, terms) {
   return phases.map(phase => `
           <section class="phase accent-${accentKey(phase.phase)}">
             <h3><span class="dot" aria-hidden="true"></span>${escapeHTML(phase.title)}<span class="count">${numbers.format(phase.items.length)}</span></h3>
-            <div class="panel">${phase.items.map(item => (item.kind === 'weapon' ? weaponHTML(item) : abilityHTML(item))).join('')}
+            <div class="panel">${phase.items.map(item => (item.kind === 'weapon' ? weaponHTML(item, terms) : abilityHTML(item, terms))).join('')}
             </div>
           </section>`).join('');
 }
@@ -285,7 +430,7 @@ function sheet(id, title, body) {
     </div>`;
 }
 
-function unitSheet(unit, id) {
+function unitSheet(unit, id, terms) {
   const detail = unit.detail;
   const header = chips([
     ...(detail.role ? [chip(escapeHTML(detail.role), `chip-type slot-${accentKey(detail.slot)}`)] : []),
@@ -305,13 +450,13 @@ function unitSheet(unit, id) {
         </div></section>` : '';
   const keywords = detail.keywords.length ? `
         <section><h3 class="label">Weapon keywords</h3><div class="panel">${detail.keywords.map(keyword => `
-          <div class="rule"><h4>${escapeHTML(keyword.name)}</h4><div class="prose">${prose(keyword.definition)}</div></div>`).join('')}
+          <div class="rule"><h4>${escapeHTML(keyword.name)}</h4><div class="prose">${prose(keyword.definition, terms?.link(keyword.id))}</div></div>`).join('')}
         </div></section>` : '';
   return sheet(id, nameHTML(unit.name), `
-        ${header}${inList.length ? `<p class="in-list">In this list: ${inList.join(' · ')}</p>` : ''}${stats}${phasesHTML(detail.phases)}${upgrades}${keywords}`);
+        ${header}${inList.length ? `<p class="in-list">In this list: ${inList.join(' · ')}</p>` : ''}${stats}${phasesHTML(detail.phases, terms)}${upgrades}${keywords}`);
 }
 
-function cardSheet(card, id) {
+function cardSheet(card, id, terms) {
   const detail = card.detail;
   const gas = card.gas ?? detail.gas;
   const header = chips([
@@ -324,7 +469,7 @@ function cardSheet(card, id) {
   const summons = detail.summons.length ? `
         <p class="in-list">Summons ${detail.summons.map(escapeHTML).join(', ')}</p>` : '';
   return sheet(id, nameHTML(card.name), `
-        ${header}${summons}${phasesHTML(detail.phases)}`);
+        ${header}${summons}${phasesHTML(detail.phases, terms)}`);
 }
 
 function listSections(summary) {
@@ -357,21 +502,24 @@ function listSections(summary) {
           <h3 class="label">${label}</h3>${chips(values.map(value => chip(nameHTML(value), 'chip-outline')))}`).join('')}
         </article>`));
   }
+  const terms = summary.rules ? createTerms(summary.rules) : undefined;
   const sheets = [
-    ...(summary.factionDetail ? [cardSheet({ name: summary.factionCard, detail: summary.factionDetail }, 'card-faction')] : []),
-    ...summary.cards.map((card, index) => (card.detail ? cardSheet(card, `card-${index + 1}`) : '')),
-    ...[...unitSheets.values()].map(({ id, unit }) => unitSheet(unit, id)),
+    ...(summary.factionDetail ? [cardSheet({ name: summary.factionCard, detail: summary.factionDetail }, 'card-faction', terms)] : []),
+    ...summary.cards.map((card, index) => (card.detail ? cardSheet(card, `card-${index + 1}`, terms) : '')),
+    ...[...unitSheets.values()].map(({ id, unit }) => unitSheet(unit, id, terms)),
   ].join('');
+  const termSheets = sheets && terms ? terms.sheets() : '';
   const hint = sheets ? `
-    <p class="share-note">Tap a unit or card to see its rules.</p>` : '';
+    <p class="share-note">Tap a unit or card to see its rules, and a highlighted term for its core rule.</p>` : '';
   return `${hint}${sections.join('')}
-    <p class="share-note">Rules from Lodestar’s game data. The <a href="${rulesSite}" rel="noopener">official rules site</a> has the full rules.</p>${sheets}`;
+    <p class="share-note">Rules from Lodestar’s game data. The <a href="${rulesSite}" rel="noopener">official rules site</a> has the full rules.</p>${sheets}${termSheets}`;
 }
 
 // The page for a share that was found. names is a Map, or undefined for the
 // fallback that shows only the list name, totals and buttons. rules (from
-// rules.mjs) is optional and adds the rules sheets.
-export function renderList({ code, document, expiresAt, names, rules, config }) {
+// rules.mjs) is optional and adds the rules sheets. android adds the button
+// that opens the app on Android.
+export function renderList({ code, document, expiresAt, names, rules, config, android = false }) {
   const summary = summarize(document, names, names ? rules : undefined);
   const listName = summary.listName ?? 'Untitled list';
   const url = `${siteOrigin}/l/${code}`;
@@ -405,7 +553,7 @@ export function renderList({ code, document, expiresAt, names, rules, config }) 
   return `${head({ title: `${listName} · Lodestar`, description, meta })}
   <main id="main" class="wrap share">
     <p class="eyebrow">Shared army list</p>
-    <h1>${escapeHTML(listName)}</h1>${faction}${totals}${storeLinks(code, config)}${names ? listSections(summary) : `
+    <h1>${escapeHTML(listName)}</h1>${faction}${totals}${storeLinks(code, config, android)}${names ? listSections(summary) : `
     <p class="share-fallback">Open in Lodestar to see the units.</p>`}
   </main>${footer(`
     <p class="share-footer">${expiry ? `${escapeHTML(expiry)} · ` : ''}<a href="${escapeHTML(report)}">Report this list</a></p>`)}`;

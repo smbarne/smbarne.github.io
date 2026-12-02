@@ -5,10 +5,11 @@
 // Cache API keyed by dataVersion, so a cold start costs one cache read and one
 // parse. The last names that loaded keep being served if a refresh fails.
 //
-// The same release's game.json, text/en.json and armies/<army>.json give the
-// page its rules: unit profiles, weapons, abilities and card text. They load
-// only for a list's army, after the names, the same way: once per isolate, and
-// through the Cache API keyed by dataVersion and path.
+// The same release's game.json, text/en.json, rules/en.json and
+// armies/<army>.json give the page its rules: unit profiles, weapons,
+// abilities, card text, and the core rules and glossary that text links to.
+// They load only for a list's army, after the names, the same way: once per
+// isolate, and through the Cache API keyed by dataVersion and path.
 
 const pointerLifetimeMs = 5 * 60_000;
 // After a failed refresh, the source waits a minute before trying again.
@@ -125,7 +126,7 @@ export function createNamesSource({ pointerURL, siteOrigin, fetchImpl = fetch, c
   }
 
   // The rules files of the release whose names loaded: { dataVersion, game,
-  // text, armies: Map of army id to a promise of the army or undefined }.
+  // text, core, armies: Map of army id to a promise of the army or undefined }.
   let rules;
   function rulesFor(release) {
     if (rules?.dataVersion === release.dataVersion) return rules;
@@ -135,6 +136,7 @@ export function createNamesSource({ pointerURL, siteOrigin, fetchImpl = fetch, c
       dataVersion: release.dataVersion,
       game: file('game.json'),
       text: fileFor(`data/${version}/text/en.json`, `${release.baseURL}text/en.json`, textFromJSON),
+      core: fileFor(`data/${version}/rules/en.json`, `${release.baseURL}rules/en.json`, json => (Array.isArray(json?.sections) ? json : undefined)),
       armies: new Map(),
       army(id) {
         if (!this.armies.has(id)) {
@@ -174,20 +176,20 @@ export function createNamesSource({ pointerURL, siteOrigin, fetchImpl = fetch, c
     // A Map of id to English name, or undefined when no names have ever loaded.
     load,
     // The rules for one army, from the release whose names loaded:
-    // { game, text, army }, with army undefined when the release doesn't have
-    // it. Undefined when there are no names, or game.json or text/en.json
-    // can't be loaded. A failed load is tried again on the next request.
+    // { game, text, core, army }, with army undefined when the release
+    // doesn't have it. Undefined when there are no names, or game.json,
+    // text/en.json or rules/en.json can't be loaded. A failed load is tried again on the next request.
     async rules(armyID) {
       if (typeof armyID !== 'string' || !armyIDPattern.test(armyID)) return undefined;
       if (!(await load()) || !good) return undefined;
       const files = rulesFor(good.release);
-      const [game, text, army] = await Promise.all([files.game, files.text, files.army(armyID)]);
-      if (!game || !text) {
+      const [game, text, core, army] = await Promise.all([files.game, files.text, files.core, files.army(armyID)]);
+      if (!game || !text || !core) {
         if (rules === files) rules = undefined;
         return undefined;
       }
       if (!army) files.armies.delete(armyID);
-      return { game, text, army };
+      return { game, text, core, army };
     },
   };
 }

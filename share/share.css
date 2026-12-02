@@ -120,6 +120,30 @@
 .from { margin:-4px 0 0; color:var(--muted); font-size:13px; }
 .prose p { margin:0; font-size:15px; line-height:1.5; }
 .prose p + p { margin-top:6px; }
+
+/* Glossary keywords and rule references in rules text open their own sheet,
+   on top of the one they're in. */
+.term { all:unset; cursor:pointer; color:var(--azure); font-weight:600; text-decoration:underline dotted; text-decoration-thickness:1.5px; text-underline-offset:3px; text-decoration-color:color-mix(in srgb, var(--azure) 60%, transparent); border-radius:4px; }
+.term:hover { text-decoration-style:solid; }
+.term:focus-visible, button.chip-keyword:focus-visible { outline:2px solid var(--azure); outline-offset:2px; }
+button.chip-keyword { font:inherit; font-size:14px; font-weight:600; border:0; cursor:pointer; }
+button.chip-keyword:hover { box-shadow:inset 0 0 0 1px var(--azure); }
+.sheet-eyebrow { margin:-4px 6px 0; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.1em; color:var(--muted); }
+.sheet-body > .prose { padding-inline:6px; display:grid; gap:10px; }
+.sheet-body > .prose p + p { margin-top:0; }
+.prose ul, .prose ol { margin:0; padding-left:22px; display:grid; gap:6px; font-size:15px; line-height:1.5; }
+.callout { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--azure); border-radius:12px; padding:10px 14px; }
+.table { overflow-x:auto; border:1px solid var(--line); border-radius:12px; }
+.table table { border-collapse:collapse; width:100%; font-size:14px; line-height:1.4; }
+.table td, .table th { padding:8px 10px; text-align:left; vertical-align:top; border-top:1px solid var(--line); }
+.table tr:first-child td { border-top:0; font-weight:650; }
+.table th { background:var(--card); font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); }
+.rule-part { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:14px 18px; display:grid; gap:10px; }
+.rule-part .rule-part { background:none; border:0; border-top:1px solid var(--line); border-radius:0; padding:12px 0 0; }
+.rule-part h3, .rule-part h4, .rule-part h5 { margin:0; font-size:17px; font-weight:650; }
+.rule-part .rule-part h4, .rule-part .rule-part h5 { font-size:15px; }
+.rule-part > .prose { display:grid; gap:8px; }
+.rule-part > .prose p + p { margin-top:0; }
 .profile { display:flex; flex-wrap:wrap; gap:6px 22px; margin:0; }
 .profile dt { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); }
 .profile dd { margin:2px 0 0; font-weight:650; font-variant-numeric:tabular-nums; }
